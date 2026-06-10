@@ -1,0 +1,158 @@
+{
+  "name": "HUB - Dashboard Home - AI Ops CTA",
+  "description": "Workflow importable de reemplazo para HUB home con CTA y link a AI Ops Center. Importar inactivo y activar solo después de desactivar el Home actual.",
+  "active": false,
+  "settings": {},
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "versionId": "e5d4dfce-2fac-49e5-a6a0-5fca39932d40",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "hub",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "a34fb754-2513-4e31-afd9-07e7c0fd5974",
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  /* Casos */\n  (SELECT COUNT(*)\n   FROM n8n_conversation_cases\n   WHERE status IN ('new', 'open', 'pending', 'human_required')\n  ) AS open_cases,\n\n  (SELECT COUNT(*)\n   FROM n8n_conversation_cases\n   WHERE status = 'human_required'\n  ) AS human_required_cases,\n\n  (SELECT COUNT(*)\n   FROM n8n_conversation_cases\n   WHERE DATE(created_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS cases_created_today,\n\n  (SELECT COUNT(*)\n   FROM n8n_conversation_cases\n   WHERE DATE(updated_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS cases_updated_today,\n\n  /* Mensajes */\n  (SELECT COUNT(*)\n   FROM n8n_wa_inbound_messages\n   WHERE DATE(received_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS inbound_today,\n\n  (SELECT COUNT(*)\n   FROM n8n_conversation_messages\n   WHERE direction = 'outbound'\n     AND DATE(sent_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS outbound_today,\n\n  /* Armados: pendientes de envío */\n  (SELECT COUNT(*)\n   FROM n8n_postventa_queue\n   WHERE status = 'pendiente'\n  ) AS armados_pending_send,\n\n  /* Armados: enviados hoy */\n  (SELECT COUNT(*)\n   FROM n8n_postventa_queue\n   WHERE status = 'enviado'\n     AND DATE(sent_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS armados_sent_today,\n\n  /* Armados: requieren gestión humana */\n  (SELECT COUNT(*)\n   FROM n8n_postventa_queue\n   WHERE COALESCE(requiere_contacto_humano, 0) = 1\n     AND COALESCE(estado_caso, '') IN ('pendiente_contacto', 'requiere_revision')\n     AND COALESCE(status, '') NOT IN ('cerrado', 'rechazado', 'fallido', 'descartado')\n  ) AS armados_to_manage,\n\n  /* Armados: rechazados */\n  (SELECT COUNT(*)\n   FROM n8n_postventa_queue\n   WHERE COALESCE(status, '') = 'rechazado'\n      OR COALESCE(estado_caso, '') = 'rechazado'\n  ) AS armados_rejected,\n\n  /* Armados: cerrados */\n  (SELECT COUNT(*)\n   FROM n8n_postventa_queue\n   WHERE COALESCE(status, '') = 'cerrado'\n      OR COALESCE(estado_caso, '') IN ('cerrado', 'cerrado_manual', 'cerrado_test', 'cerrado_error_contexto')\n  ) AS armados_closed,\n\n  /* Mantenciones: pendientes de envío */\n  (SELECT COUNT(*)\n   FROM n8n_mantenciones_cardio_queue\n   WHERE status = 'pendiente'\n  ) AS mantenciones_pending,\n\n  /* Mantenciones: enviadas hoy */\n  (SELECT COUNT(*)\n   FROM n8n_mantenciones_cardio_queue\n   WHERE status = 'enviado'\n     AND DATE(sent_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS mantenciones_sent_today,\n\n  /* Mantenciones: requieren gestión humana */\n  (SELECT COUNT(*)\n   FROM n8n_mantenciones_cardio_queue\n   WHERE COALESCE(requiere_contacto_humano, 0) = 1\n     AND COALESCE(estado_caso, '') IN ('pendiente_contacto', 'requiere_revision')\n     AND COALESCE(status, '') NOT IN ('cerrado', 'rechazado', 'fallido', 'descartado')\n  ) AS mantenciones_to_manage;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        192,
+        0
+      ],
+      "id": "b5f1802f-af2e-475c-955e-ab5f87ebdcf9",
+      "name": "Dashboard Metrics"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  conversation_case_id AS case_id,\n  active_case_key,\n\n  service_code,\n  department,\n  status,\n  priority,\n  assigned_to,\n\n  created_at,\n  updated_at,\n  message_count,\n  case_view_token,\n  requires_human,\n\n  wa_id,\n  contact_id,\n  contact_name,\n\n  source_table,\n  source_id,\n  id_order,\n  id_customer,\n  invoice_number,\n\n  first_intent,\n  last_intent,\n  final_action,\n\n  last_message,\n  last_message_direction,\n  last_message_occurred_at,\n\n  last_customer_message,\n  last_customer_message_at,\n\n  hours_since_last_customer_message,\n  whatsapp_window_open\n\nFROM n8n_vw_hub_cases\nWHERE status NOT IN ('closed', 'archived')\nORDER BY\n  CASE\n    WHEN requires_human = 1 THEN 1\n    WHEN status = 'human_required' THEN 2\n    WHEN priority = 'high' THEN 3\n    WHEN status = 'new' THEN 4\n    ELSE 5\n  END,\n  COALESCE(last_message_occurred_at, updated_at, created_at) DESC\nLIMIT 12;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        384,
+        0
+      ],
+      "id": "c426dd01-4ce4-4f88-a357-198ae8e972cd",
+      "name": "Recent Cases"
+    },
+    {
+      "parameters": {
+        "jsCode": "const baseUrl = \"https://n8n.pesaschile.cl/webhook/hub\";\n\nconst metrics = $items(\"Dashboard Metrics\")[0]?.json || {};\nconst cases = $items(\"Recent Cases\").map(item => item.json || {});\n\nfunction esc(value) {\n  if (value === null || value === undefined) return \"\";\n\n  return String(value)\n    .replaceAll(\"&\", \"&amp;\")\n    .replaceAll(\"<\", \"&lt;\")\n    .replaceAll(\">\", \"&gt;\")\n    .replaceAll('\"', \"&quot;\")\n    .replaceAll(\"'\", \"&#039;\");\n}\n\nfunction n(value) {\n  if (value === null || value === undefined || value === \"\") return \"0\";\n\n  const parsed = Number(value);\n\n  if (!Number.isFinite(parsed)) return \"0\";\n\n  return parsed.toLocaleString(\"es-CL\");\n}\n\nfunction fmtDate(value) {\n  if (!value) return \"\";\n  return String(value).replace(\"T\", \" \").slice(0, 19);\n}\n\nfunction badgeStatus(status, requiresHuman = 0) {\n  const s = String(status || \"\").toLowerCase();\n\n  if (Number(requiresHuman || 0) === 1) {\n    return `<span class=\"badge danger\">Requiere humano</span>`;\n  }\n\n  if (s === \"human_required\") return `<span class=\"badge danger\">Requiere humano</span>`;\n  if (s === \"new\") return `<span class=\"badge warning\">Nuevo</span>`;\n  if (s === \"open\") return `<span class=\"badge ok\">Abierto</span>`;\n  if (s === \"pending\") return `<span class=\"badge neutral\">Pendiente</span>`;\n  if (s === \"closed\") return `<span class=\"badge neutral\">Cerrado</span>`;\n  if (s === \"archived\") return `<span class=\"badge neutral\">Archivado</span>`;\n\n  return `<span class=\"badge neutral\">${esc(status || \"sin estado\")}</span>`;\n}\n\nfunction serviceLabel(serviceCode) {\n  const s = String(serviceCode || \"\").toLowerCase();\n\n  if (s === \"armado\") return \"Armados\";\n  if (s === \"postventa_armado\") return \"Postventa Armados\";\n  if (s === \"mantencion\") return \"Mantención\";\n  if (s === \"postventa_mantencion\") return \"Postventa Mantención\";\n  if (s === \"postventa\") return \"Postventa\";\n  if (s === \"ventas\") return \"Ventas\";\n  if (s === \"sac\") return \"SAC\";\n  if (s === \"organic\") return \"Orgánico\";\n  if (s === \"organic_inbound\") return \"Orgánico\";\n  if (s === \"reclamo\") return \"Reclamo\";\n  if (s === \"garantia\") return \"Garantía\";\n\n  return serviceCode || \"Sin servicio\";\n}\n\nfunction directionLabel(direction) {\n  const d = String(direction || \"\").toLowerCase();\n\n  if (d === \"inbound\") return \"Cliente\";\n  if (d === \"outbound\") return \"PesasChile\";\n  if (d === \"system\") return \"Sistema\";\n\n  return \"\";\n}\n\nfunction metricCard(label, value, hint, tone = \"\") {\n  return `\n    <div class=\"metric-card ${tone}\">\n      <div class=\"metric-label\">${esc(label)}</div>\n      <div class=\"metric-value\">${esc(n(value))}</div>\n      <div class=\"metric-hint\">${esc(hint)}</div>\n    </div>\n  `;\n}\n\nconst caseRows = cases.length\n  ? cases.map(c => {\n      const caseId = c.case_id || c.conversation_case_id || c.id || \"\";\n\n      const caseUrl = c.case_view_token\n        ? `${baseUrl}/case?token=${encodeURIComponent(c.case_view_token)}`\n        : \"#\";\n\n      const contactName = c.contact_name || c.customer_name || \"Cliente\";\n      const phone = c.wa_id || c.contact_id || c.phone_normalized || \"Sin teléfono\";\n\n      const lastMessage =\n        c.last_message ||\n        c.last_customer_message ||\n        \"Sin mensajes\";\n\n      const lastDirection = directionLabel(c.last_message_direction);\n\n      const lastTime =\n        c.last_message_occurred_at ||\n        c.last_customer_message_at ||\n        c.updated_at ||\n        \"\";\n\n      const caseLink = c.case_view_token\n        ? `<a class=\"case-link\" href=\"${caseUrl}\">#${esc(caseId)}</a>`\n        : `<span class=\"case-link muted\">#${esc(caseId)} · sin token</span>`;\n\n      const orderBlock = `\n        <div class=\"order-block\">\n          <div><strong>ID orden:</strong> ${esc(c.id_order || \"-\")}</div>\n          <div><strong>NV:</strong> ${esc(c.invoice_number || \"-\")}</div>\n          <div><strong>Origen:</strong> ${esc(c.source_table || \"-\")} #${esc(c.source_id || \"-\")}</div>\n        </div>\n      `;\n\n      return `\n        <tr>\n          <td>${caseLink}</td>\n\n          <td>\n            <strong>${esc(contactName)}</strong><br>\n            <span class=\"muted\">${esc(phone)}</span>\n          </td>\n\n          <td>${esc(serviceLabel(c.service_code))}</td>\n\n          <td>${badgeStatus(c.status, c.requires_human)}</td>\n\n          <td>${esc(c.department || \"Sin área\")}</td>\n\n          <td>${orderBlock}</td>\n\n          <td class=\"msg\">\n            <div>${esc(lastMessage)}</div>\n            <div class=\"muted\">${esc(lastDirection)}</div>\n          </td>\n\n          <td>${esc(fmtDate(lastTime))}</td>\n        </tr>\n      `;\n    }).join(\"\")\n  : `\n    <tr>\n      <td colspan=\"8\" class=\"empty\">No hay casos abiertos.</td>\n    </tr>\n  `;\n\nconst html = `\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>PesasChile HUB</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n\n  <style>\n    :root {\n      --bg: #ecf0f1;\n      --panel: #ffffff;\n      --text: #1d2b35;\n      --muted: #66737c;\n      --border: #d8dee1;\n\n      --primary: #e62158;\n      --primary-dark: #b91845;\n      --primary-soft: #fde8ef;\n\n      --secondary: #1d2b35;\n      --secondary-soft: #253746;\n\n      --danger: #b42318;\n      --danger-bg: #fee4e2;\n\n      --warning: #b54708;\n      --warning-bg: #fef0c7;\n    \n      --ok: #027a48;\n      --ok-bg: #dcfae6;\n\n      --neutral-bg: #f2f4f7;\n      --sidebar: #1d2b35;\n\n      --shadow: 0 8px 24px rgba(29, 43, 53, 0.10);\n    }\n\n    * {\n      box-sizing: border-box;\n    }\n\n    body {\n      margin: 0;\n      font-family: Arial, Helvetica, sans-serif;\n      background: var(--bg);\n      color: var(--text);\n    }\n\n    .layout {\n      display: grid;\n      grid-template-columns: 240px 1fr;\n      min-height: 100vh;\n    }\n\n    .sidebar {\n      background: var(--sidebar);\n      color: white;\n      padding: 24px 18px;\n    }\n\n    .brand {\n      font-size: 20px;\n      font-weight: 800;\n      margin-bottom: 6px;\n    }\n\n    .brand-sub {\n      color: #cbd5e1;\n      font-size: 13px;\n      line-height: 1.35;\n      margin-bottom: 28px;\n    }\n\n    .nav a {\n      display: block;\n      color: #e5e7eb;\n      text-decoration: none;\n      padding: 12px 14px;\n      border-radius: 10px;\n      margin-bottom: 8px;\n      font-size: 14px;\n      font-weight: 700;\n    }\n\n    .nav a:hover,\n    .nav a.active {\n      background: var(--primary);\n      color: white;\n    }\n\n    .main {\n      padding: 28px;\n    }\n\n    .topbar {\n      display: flex;\n      justify-content: space-between;\n      align-items: flex-start;\n      gap: 16px;\n      margin-bottom: 24px;\n    }\n\n    h1 {\n      margin: 0;\n      font-size: 28px;\n      letter-spacing: -0.03em;\n    }\n\n    .subtitle {\n      color: var(--muted);\n      font-size: 14px;\n      margin-top: 6px;\n    }\n\n    .actions {\n      display: flex;\n      gap: 10px;\n      flex-wrap: wrap;\n    }\n\n    .btn {\n      border: none;\n      background: var(--primary);\n      color: white;\n      padding: 11px 14px;\n      border-radius: 10px;\n      text-decoration: none;\n      font-weight: 800;\n      font-size: 14px;\n      cursor: pointer;\n      display: inline-block;\n    }\n\n    .btn:hover {\n      background: var(--primary-dark);\n    }\n\n    .btn.secondary {\n      background: white;\n      color: var(--primary-dark);\n      border: 1px solid var(--border);\n    }\n\n    .btn.secondary:hover {\n      background: #f9fafb;\n    }\n\n    .grid {\n      display: grid;\n      grid-template-columns: repeat(4, minmax(0, 1fr));\n      gap: 16px;\n      margin-bottom: 22px;\n    }\n\n    .metric-card {\n      background: var(--panel);\n      border: 1px solid var(--border);\n      border-radius: 18px;\n      padding: 18px;\n      box-shadow: var(--shadow);\n    }\n\n    .metric-card.danger {\n      border-left: 5px solid var(--danger);\n    }\n\n    .metric-card.ok {\n      border-left: 5px solid var(--primary);\n    }\n\n    .metric-card.warning {\n      border-left: 5px solid var(--warning);\n    }\n\n    .metric-label {\n      font-size: 13px;\n      color: var(--muted);\n      margin-bottom: 8px;\n      font-weight: 700;\n    }\n\n    .metric-value {\n      font-size: 30px;\n      font-weight: 900;\n      letter-spacing: -0.04em;\n    }\n\n    .metric-hint {\n      margin-top: 8px;\n      font-size: 12px;\n      color: var(--muted);\n      line-height: 1.35;\n    }\n\n    .service-grid {\n      display: grid;\n      grid-template-columns: repeat(2, minmax(0, 1fr));\n      gap: 16px;\n      margin-bottom: 22px;\n    }\n\n    .service-card {\n      background: white;\n      border: 1px solid var(--border);\n      border-radius: 18px;\n      padding: 18px;\n      box-shadow: var(--shadow);\n    }\n\n    .service-title {\n      font-weight: 900;\n      margin-bottom: 12px;\n      font-size: 17px;\n    }\n\n    .service-line {\n      display: flex;\n      justify-content: space-between;\n      border-top: 1px solid var(--border);\n      padding: 10px 0;\n      color: var(--muted);\n      font-size: 14px;\n      gap: 12px;\n    }\n\n    .service-line strong {\n      color: var(--text);\n    }\n\n    .panel {\n      background: var(--panel);\n      border: 1px solid var(--border);\n      border-radius: 18px;\n      box-shadow: var(--shadow);\n      overflow: hidden;\n      margin-bottom: 22px;\n    }\n\n    .panel-header {\n      padding: 18px;\n      border-bottom: 1px solid var(--border);\n      display: flex;\n      justify-content: space-between;\n      align-items: center;\n      gap: 12px;\n    }\n\n    .panel-title {\n      font-size: 18px;\n      font-weight: 900;\n    }\n\n    .panel-hint {\n      font-size: 13px;\n      color: var(--muted);\n      margin-top: 4px;\n    }\n\n    .table-wrap {\n      width: 100%;\n      overflow-x: auto;\n    }\n\n    table {\n      width: 100%;\n      border-collapse: collapse;\n      min-width: 1120px;\n    }\n\n    th {\n      text-align: left;\n      font-size: 12px;\n      color: var(--muted);\n      text-transform: uppercase;\n      letter-spacing: 0.04em;\n      background: #f9fafb;\n      padding: 12px 14px;\n      border-bottom: 1px solid var(--border);\n      white-space: nowrap;\n    }\n\n    td {\n      padding: 13px 14px;\n      border-bottom: 1px solid var(--border);\n      font-size: 14px;\n      vertical-align: top;\n    }\n\n    tr:hover td {\n      background: #f9fafb;\n    }\n\n    .case-link {\n      color: var(--primary-dark);\n      font-weight: 900;\n      text-decoration: none;\n    }\n\n    .case-link:hover {\n      text-decoration: underline;\n    }\n\n    .msg {\n      max-width: 420px;\n      color: #374151;\n      line-height: 1.35;\n    }\n\n    .order-block {\n      font-size: 12px;\n      line-height: 1.45;\n      color: #374151;\n      min-width: 150px;\n    }\n\n    .order-block strong {\n      color: var(--text);\n    }\n\n    .muted {\n      color: var(--muted);\n      font-size: 12px;\n      line-height: 1.35;\n    }\n\n    .badge {\n      display: inline-block;\n      padding: 5px 9px;\n      border-radius: 999px;\n      font-size: 12px;\n      font-weight: 800;\n      white-space: nowrap;\n    }\n\n    .badge.danger {\n      color: var(--danger);\n      background: var(--danger-bg);\n    }\n\n    .badge.warning {\n      color: var(--warning);\n      background: var(--warning-bg);\n    }\n\n    .badge.ok {\n      color: var(--ok);\n      background: var(--ok-bg);\n    }\n\n    .badge.neutral {\n      color: #344054;\n      background: var(--neutral-bg);\n    }\n\n    .empty {\n      text-align: center;\n      color: var(--muted);\n      padding: 28px;\n    }\n\n    @media (max-width: 1000px) {\n      .layout {\n        grid-template-columns: 1fr;\n      }\n\n      .sidebar {\n        display: none;\n      }\n\n      .grid {\n        grid-template-columns: repeat(2, minmax(0, 1fr));\n      }\n\n      .service-grid {\n        grid-template-columns: 1fr;\n      }\n\n      .topbar {\n        flex-direction: column;\n      }\n    }\n\n    @media (max-width: 640px) {\n      .main {\n        padding: 16px;\n      }\n\n      .grid {\n        grid-template-columns: 1fr;\n      }\n\n      .panel-header {\n        align-items: flex-start;\n        flex-direction: column;\n      }\n    }\n  </style>\n</head>\n\n<body>\n  <div class=\"layout\">\n    <aside class=\"sidebar\">\n      <div class=\"brand\">PesasChile HUB</div>\n      <div class=\"brand-sub\">Operación WhatsApp, postventa y casos internos.</div>\n\n      <nav class=\"nav\">\n        <a class=\"active\" href=\"${baseUrl}\">Home</a>\n        <a href=\"${baseUrl}/cases\">Casos</a>\n        <a href=\"${baseUrl}/dashboard\">Dashboard</a>\n        <a href=\"${baseUrl}/ai-ops\">AI Ops</a>\n      </nav>\n    </aside>\n\n    <main class=\"main\">\n      <section class=\"topbar\">\n        <div>\n          <h1>Dashboard Home</h1>\n          <div class=\"subtitle\">Vista rápida de casos, mensajes y campañas activas.</div>\n        </div>\n\n        <div class=\"actions\">\n          <a class=\"btn\" href=\"${baseUrl}/cases\">Ver casos</a>\n          <a class=\"btn secondary\" href=\"${baseUrl}/ai-ops\">AI Ops</a>\n          <a class=\"btn secondary\" href=\"${baseUrl}\">Actualizar</a>\n        </div>\n      </section>\n\n      <section class=\"panel\">\n        <div class=\"panel-header\">\n          <div>\n            <div class=\"panel-title\">AI Ops Center</div>\n            <div class=\"panel-hint\">Observabilidad IA: tokens, requests, costo estimado, errores y riesgo operacional.</div>\n          </div>\n          <div class=\"actions\">\n            <a class=\"btn\" href=\"${baseUrl}/ai-ops\">Abrir AI Ops</a>\n            <a class=\"btn secondary\" href=\"${baseUrl}/dashboard\">Ver dashboard operativo</a>\n          </div>\n        </div>\n      </section>\n\n      <section class=\"grid\">\n        ${metricCard(\"Casos abiertos\", metrics.open_cases || 0, \"Casos activos no cerrados.\", \"ok\")}\n        ${metricCard(\"Requieren humano\", metrics.human_required_cases || 0, \"Casos que no debería resolver el bot.\", \"danger\")}\n        ${metricCard(\"Inbound hoy\", metrics.inbound_today || 0, \"Mensajes recibidos hoy.\")}\n        ${metricCard(\"Outbound hoy\", metrics.outbound_today || 0, \"Mensajes enviados hoy.\")}\n      </section>\n\n      <section class=\"grid\">\n        ${metricCard(\"Casos creados hoy\", metrics.cases_created_today || 0, \"Nuevos casos generados durante el día.\")}\n        ${metricCard(\"Casos actualizados hoy\", metrics.cases_updated_today || 0, \"Casos con actividad reciente.\")}\n        ${metricCard(\"Armados por enviar\", metrics.armados_pending_send || 0, \"Templates de armado pendientes de envío.\", \"warning\")}\n        ${metricCard(\"Armados por gestionar\", metrics.armados_to_manage || 0, \"Clientes interesados o casos que requieren gestión humana.\", \"danger\")}\n      </section>\n\n      <section class=\"service-grid\">\n        <div class=\"service-card\">\n          <div class=\"service-title\">Postventa Armados</div>\n\n          <div class=\"service-line\">\n            <span>Por enviar</span>\n            <strong>${esc(n(metrics.armados_pending_send || 0))}</strong>\n          </div>\n\n          <div class=\"service-line\">\n            <span>Enviados hoy</span>\n            <strong>${esc(n(metrics.armados_sent_today || 0))}</strong>\n          </div>\n\n          <div class=\"service-line\">\n            <span>Por gestionar</span>\n            <strong>${esc(n(metrics.armados_to_manage || 0))}</strong>\n          </div>\n        </div>\n\n        <div class=\"service-card\">\n          <div class=\"service-title\">Mantenciones Cardio</div>\n\n          <div class=\"service-line\">\n            <span>Pendientes</span>\n            <strong>${esc(n(metrics.mantenciones_pending || 0))}</strong>\n          </div>\n\n          <div class=\"service-line\">\n            <span>Enviadas hoy</span>\n            <strong>${esc(n(metrics.mantenciones_sent_today || 0))}</strong>\n          </div>\n        </div>\n      </section>\n\n      <section class=\"panel\">\n        <div class=\"panel-header\">\n          <div>\n            <div class=\"panel-title\">Casos prioritarios</div>\n            <div class=\"panel-hint\">Últimos casos abiertos, priorizando requerimiento humano.</div>\n          </div>\n          <a class=\"btn secondary\" href=\"${baseUrl}/cases\">Ver todos</a>\n        </div>\n\n        <div class=\"table-wrap\">\n          <table>\n            <thead>\n              <tr>\n                <th>Caso</th>\n                <th>Cliente</th>\n                <th>Servicio</th>\n                <th>Estado</th>\n                <th>Área</th>\n                <th>Orden / origen</th>\n                <th>Último mensaje</th>\n                <th>Actualizado</th>\n              </tr>\n            </thead>\n            <tbody>\n              ${caseRows}\n            </tbody>\n          </table>\n        </div>\n      </section>\n    </main>\n  </div>\n</body>\n</html>\n`;\n\nreturn [\n  {\n    json: {\n      html\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        592,
+        0
+      ],
+      "id": "a8e40ad3-ec48-4d42-bfb5-f2a4e6dc32d2",
+      "name": "Code Build Home HTML"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        800,
+        0
+      ],
+      "id": "b87838c8-5c60-4e65-8e77-41a2876d9987",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "content": "## HOME\n",
+        "height": 384,
+        "width": 1104,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -128
+      ],
+      "id": "3976bae0-9a14-4b24-85d4-6384f2ef9571",
+      "name": "Sticky Note"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Dashboard Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dashboard Metrics": {
+      "main": [
+        [
+          {
+            "node": "Recent Cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recent Cases": {
+      "main": [
+        [
+          {
+            "node": "Code Build Home HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Build Home HTML": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
