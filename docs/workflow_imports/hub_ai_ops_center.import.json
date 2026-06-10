@@ -1,0 +1,288 @@
+{
+  "name": "HUB - AI Ops Center",
+  "description": "Dashboard de observabilidad IA para HUB. Fase 1 usa datos existentes de n8n_wa_router_logs, n8n_agent_runs y n8n_conversation_messages. El costo es estimado con pricing DeepSeek cache miss configurable en el nodo Code.",
+  "active": false,
+  "settings": {},
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "versionId": "cd4995f1-f344-4663-829e-25d781deb7aa",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "hub/ai-ops",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "cacc8f88-830d-4e41-a761-0618f709ac78",
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COUNT(*) AS ai_requests_today,\n  COALESCE(SUM(ai_input_tokens), 0) AS ai_input_tokens_today,\n  COALESCE(SUM(ai_output_tokens), 0) AS ai_output_tokens_today,\n  COALESCE(SUM(ai_total_tokens), 0) AS ai_total_tokens_today,\n  COUNT(DISTINCT COALESCE(ai_model, 'unknown')) AS models_used_today,\n  COALESCE(SUM(CASE WHEN ai_low_confidence = 1 THEN 1 ELSE 0 END), 0) AS low_confidence_today,\n  (\n    SELECT COUNT(*)\n    FROM n8n_agent_runs ar\n    WHERE ar.created_at >= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n      AND (COALESCE(ar.status, 'success') <> 'success' OR COALESCE(ar.error, '') <> '')\n  ) AS agent_errors_today,\n  (\n    SELECT COUNT(*)\n    FROM n8n_agent_runs ar\n    WHERE ar.created_at >= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n      AND (\n        COALESCE(ar.requires_human, 0) = 1\n        OR COALESCE(ar.risk_level, '') IN ('high', 'critical')\n      )\n  ) AS risky_agent_runs_today,\n  (\n    SELECT COUNT(*)\n    FROM n8n_conversation_messages m\n    WHERE m.direction = 'outbound'\n      AND m.message_text IS NOT NULL\n      AND TRIM(m.message_text) <> ''\n      AND DATE(COALESCE(m.sent_at, m.created_at)) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  ) AS outbound_messages_today\nFROM n8n_wa_router_logs\nWHERE created_at >= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))\n  AND COALESCE(ai_provider, '') <> '';",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        208,
+        0
+      ],
+      "id": "c50033f1-3d88-4d83-98fa-26abf5ef544d",
+      "name": "AI KPI Summary"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COALESCE(ai_provider, 'unknown') AS provider,\n  COALESCE(ai_model, 'unknown') AS model_name,\n  COUNT(*) AS requests_30d,\n  COALESCE(SUM(ai_input_tokens), 0) AS input_tokens_30d,\n  COALESCE(SUM(ai_output_tokens), 0) AS output_tokens_30d,\n  COALESCE(SUM(ai_total_tokens), 0) AS total_tokens_30d,\n  COALESCE(SUM(CASE WHEN DATE(created_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')) THEN 1 ELSE 0 END), 0) AS requests_today,\n  COALESCE(SUM(CASE WHEN DATE(created_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')) THEN ai_input_tokens ELSE 0 END), 0) AS input_tokens_today,\n  COALESCE(SUM(CASE WHEN DATE(created_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')) THEN ai_output_tokens ELSE 0 END), 0) AS output_tokens_today,\n  COALESCE(SUM(CASE WHEN DATE(created_at) = DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')) THEN ai_total_tokens ELSE 0 END), 0) AS total_tokens_today,\n  MAX(created_at) AS last_used_at\nFROM n8n_wa_router_logs\nWHERE created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)\n  AND COALESCE(ai_provider, '') <> ''\nGROUP BY COALESCE(ai_provider, 'unknown'), COALESCE(ai_model, 'unknown')\nORDER BY total_tokens_30d DESC, requests_30d DESC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        416,
+        0
+      ],
+      "id": "4e34dfcb-61a1-45ed-a3bb-e8f90fa8a43f",
+      "name": "AI Requests by Model"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COALESCE(agent_name, 'UNKNOWN_AGENT') AS agent_name,\n  COALESCE(MAX(model_name), 'unknown') AS model_name,\n  COUNT(*) AS runs_30d,\n  COALESCE(SUM(CASE WHEN COALESCE(status, 'success') <> 'success' OR COALESCE(error, '') <> '' THEN 1 ELSE 0 END), 0) AS errors_30d,\n  ROUND(AVG(COALESCE(confidence, 0)), 3) AS avg_confidence,\n  COALESCE(SUM(CASE WHEN COALESCE(requires_human, 0) = 1 THEN 1 ELSE 0 END), 0) AS requires_human_runs,\n  COALESCE(SUM(CASE WHEN COALESCE(risk_level, '') IN ('high', 'critical') THEN 1 ELSE 0 END), 0) AS high_risk_runs,\n  MAX(created_at) AS last_run_at\nFROM n8n_agent_runs\nWHERE created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)\nGROUP BY COALESCE(agent_name, 'UNKNOWN_AGENT')\nORDER BY runs_30d DESC, errors_30d DESC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        624,
+        0
+      ],
+      "id": "8ecb4fa4-71a2-411a-98e0-ee29bd2b0ad7",
+      "name": "AI Agent Performance"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  DATE(created_at) AS day,\n  COUNT(*) AS requests,\n  COALESCE(SUM(ai_input_tokens), 0) AS input_tokens,\n  COALESCE(SUM(ai_output_tokens), 0) AS output_tokens,\n  COALESCE(SUM(ai_total_tokens), 0) AS total_tokens\nFROM n8n_wa_router_logs\nWHERE created_at >= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')), INTERVAL 14 DAY)\n  AND COALESCE(ai_provider, '') <> ''\nGROUP BY DATE(created_at)\nORDER BY day ASC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        832,
+        0
+      ],
+      "id": "fff5975e-984a-4937-8804-06daa634dbf5",
+      "name": "AI Tokens by Day"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  COALESCE(m.conversation_case_id, 0) AS conversation_case_id,\n  c.case_view_token,\n  COALESCE(c.contact_name, m.contact_name, l.contact_name, 'Cliente') AS contact_name,\n  COALESCE(c.wa_id, m.wa_id, l.wa_id, 'sin_wa_id') AS wa_id,\n  COUNT(*) AS ai_requests,\n  COALESCE(SUM(l.ai_input_tokens), 0) AS input_tokens,\n  COALESCE(SUM(l.ai_output_tokens), 0) AS output_tokens,\n  COALESCE(SUM(l.ai_total_tokens), 0) AS total_tokens,\n  MAX(l.created_at) AS last_ai_at\nFROM n8n_wa_router_logs l\nLEFT JOIN n8n_conversation_messages m\n  ON m.provider_message_id = l.provider_message_id\n AND m.direction = 'inbound'\nLEFT JOIN n8n_conversation_cases c\n  ON c.id = m.conversation_case_id\nWHERE l.created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)\n  AND COALESCE(l.ai_provider, '') <> ''\nGROUP BY\n  COALESCE(m.conversation_case_id, 0),\n  c.case_view_token,\n  COALESCE(c.contact_name, m.contact_name, l.contact_name, 'Cliente'),\n  COALESCE(c.wa_id, m.wa_id, l.wa_id, 'sin_wa_id')\nORDER BY total_tokens DESC, ai_requests DESC\nLIMIT 15;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        1040,
+        0
+      ],
+      "id": "3b010c0c-5bc0-44d1-93fa-3eac09abe7d8",
+      "name": "AI Cases by Activity"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  ar.id,\n  ar.created_at,\n  ar.agent_name,\n  ar.model_name,\n  ar.case_id AS conversation_case_id,\n  c.case_view_token,\n  ar.intent,\n  ar.confidence,\n  ar.risk_level,\n  ar.requires_human,\n  ar.status,\n  ar.error,\n  LEFT(COALESCE(ar.output_json, ''), 300) AS output_preview\nFROM n8n_agent_runs ar\nLEFT JOIN n8n_conversation_cases c\n  ON c.id = ar.case_id\nWHERE ar.created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 14 DAY)\n  AND (\n    COALESCE(ar.status, 'success') <> 'success'\n    OR COALESCE(ar.error, '') <> ''\n    OR COALESCE(ar.requires_human, 0) = 1\n    OR COALESCE(ar.risk_level, '') IN ('high', 'critical')\n    OR COALESCE(ar.confidence, 0) < 0.75\n  )\nORDER BY ar.created_at DESC\nLIMIT 25;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "46a01516-752c-4a6e-914c-476c1a4d5efd",
+      "name": "AI Recent Risks"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  m.id,\n  m.conversation_case_id,\n  c.case_view_token,\n  COALESCE(c.contact_name, m.contact_name, 'Cliente') AS contact_name,\n  COALESCE(c.wa_id, m.wa_id, 'sin_wa_id') AS wa_id,\n  m.department,\n  m.intent,\n  m.final_action,\n  LEFT(COALESCE(m.message_text, ''), 220) AS message_preview,\n  COALESCE(m.sent_at, m.created_at) AS sent_at\nFROM n8n_conversation_messages m\nLEFT JOIN n8n_conversation_cases c\n  ON c.id = m.conversation_case_id\nWHERE m.direction = 'outbound'\n  AND m.message_text IS NOT NULL\n  AND TRIM(m.message_text) <> ''\n  AND COALESCE(m.sent_at, m.created_at) >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 7 DAY)\nORDER BY COALESCE(m.sent_at, m.created_at) DESC\nLIMIT 20;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        1456,
+        0
+      ],
+      "id": "0af9bb51-9d7a-4f82-84cb-f5e2be3f1c98",
+      "name": "AI Recent Outbound"
+    },
+    {
+      "parameters": {
+        "jsCode": "const hubBaseUrl = \"https://n8n.pesaschile.cl/webhook/hub\";\nconst aiOpsUrl = `${hubBaseUrl}/ai-ops`;\n\nconst summary = $items(\"AI KPI Summary\")[0]?.json || {};\nconst modelRows = $items(\"AI Requests by Model\").map(i => i.json || {});\nconst agentRows = $items(\"AI Agent Performance\").map(i => i.json || {});\nconst dayRows = $items(\"AI Tokens by Day\").map(i => i.json || {});\nconst caseRows = $items(\"AI Cases by Activity\").map(i => i.json || {});\nconst riskRows = $items(\"AI Recent Risks\").map(i => i.json || {});\nconst outboundRows = $items(\"AI Recent Outbound\").map(i => i.json || {});\n\n// Pricing configurable. Valores cargados con referencia oficial DeepSeek API docs\n// y usando input cache miss como aproximacion conservadora.\nconst PRICE_MAP = {\n  deepseek: {\n    \"deepseek-chat\": { input: 0.27, output: 1.10, label: \"DeepSeek chat\" },\n    \"deepseek-reasoner\": { input: 0.55, output: 2.19, label: \"DeepSeek reasoner\" }\n  }\n};\n\nfunction esc(value) {\n  if (value === null || value === undefined) return \"\";\n  return String(value)\n    .replaceAll(\"&\", \"&amp;\")\n    .replaceAll(\"<\", \"&lt;\")\n    .replaceAll(\">\", \"&gt;\")\n    .replaceAll('\"', \"&quot;\")\n    .replaceAll(\"'\", \"&#039;\");\n}\n\nfunction num(value) {\n  const n = Number(value || 0);\n  return Number.isFinite(n) ? n : 0;\n}\n\nfunction n(value) {\n  return num(value).toLocaleString(\"es-CL\");\n}\n\nfunction fmtDate(value) {\n  if (!value) return \"-\";\n  return String(value).replace(\"T\", \" \").slice(0, 19);\n}\n\nfunction fmtMoney(value) {\n  const amount = num(value);\n  return new Intl.NumberFormat(\"en-US\", {\n    style: \"currency\",\n    currency: \"USD\",\n    minimumFractionDigits: 2,\n    maximumFractionDigits: 4\n  }).format(amount);\n}\n\nfunction caseUrl(token) {\n  return token ? `${hubBaseUrl}/case?token=${encodeURIComponent(token)}` : \"#\";\n}\n\nfunction getPrice(provider, modelName) {\n  const p = String(provider || \"\").toLowerCase();\n  const m = String(modelName || \"\").toLowerCase();\n  return PRICE_MAP[p]?.[m] || null;\n}\n\nconst pricedModels = modelRows.map(row => {\n  const price = getPrice(row.provider, row.model_name);\n  const inputToday = num(row.input_tokens_today);\n  const outputToday = num(row.output_tokens_today);\n  const input30d = num(row.input_tokens_30d);\n  const output30d = num(row.output_tokens_30d);\n\n  const estimatedCostToday = price\n    ? ((inputToday / 1000000) * price.input) + ((outputToday / 1000000) * price.output)\n    : 0;\n\n  const estimatedCost30d = price\n    ? ((input30d / 1000000) * price.input) + ((output30d / 1000000) * price.output)\n    : 0;\n\n  return {\n    ...row,\n    estimated_cost_today: estimatedCostToday,\n    estimated_cost_30d: estimatedCost30d,\n    pricing_found: !!price\n  };\n});\n\nconst estimatedCostToday = pricedModels.reduce((acc, row) => acc + num(row.estimated_cost_today), 0);\nconst estimatedCost30d = pricedModels.reduce((acc, row) => acc + num(row.estimated_cost_30d), 0);\nconst pricedCoverage = pricedModels.length\n  ? pricedModels.filter(r => r.pricing_found).length / pricedModels.length\n  : 0;\n\nfunction metricCard(label, value, hint, tone = \"\") {\n  return `\n    <div class=\"metric-card ${tone}\">\n      <div class=\"metric-label\">${esc(label)}</div>\n      <div class=\"metric-value\">${esc(value)}</div>\n      <div class=\"metric-hint\">${esc(hint)}</div>\n    </div>\n  `;\n}\n\nfunction maxOf(rows, key) {\n  const vals = rows.map(r => num(r[key]));\n  const max = Math.max(0, ...vals);\n  return max || 1;\n}\n\nfunction barRows(rows, labelKey, valueKey, extraTextFn = null) {\n  if (!rows.length) return `<div class=\"empty\">Sin datos disponibles.</div>`;\n  const max = maxOf(rows, valueKey);\n  return rows.map(r => {\n    const value = num(r[valueKey]);\n    const width = Math.max(2, Math.round((value / max) * 100));\n    const extra = extraTextFn ? extraTextFn(r) : \"\";\n    return `\n      <div class=\"bar-row\">\n        <div class=\"bar-head\">\n          <strong>${esc(r[labelKey] || \"-\")}</strong>\n          <span>${esc(n(value))}</span>\n        </div>\n        <div class=\"bar-track\"><div class=\"bar-fill\" style=\"width:${width}%\"></div></div>\n        ${extra ? `<div class=\"bar-sub\">${extra}</div>` : \"\"}\n      </div>\n    `;\n  }).join(\"\");\n}\n\nconst modelTableRows = pricedModels.length\n  ? pricedModels.map(row => `\n      <tr>\n        <td><strong>${esc(row.model_name)}</strong><div class=\"muted\">${esc(row.provider)}</div></td>\n        <td>${esc(n(row.requests_today))}</td>\n        <td>${esc(n(row.requests_30d))}</td>\n        <td>${esc(n(row.total_tokens_today))}</td>\n        <td>${esc(n(row.total_tokens_30d))}</td>\n        <td>${esc(fmtMoney(row.estimated_cost_today))}</td>\n        <td>${esc(fmtMoney(row.estimated_cost_30d))}</td>\n      </tr>\n    `).join(\"\")\n  : `<tr><td colspan=\"7\" class=\"empty-cell\">Sin uso IA registrado.</td></tr>`;\n\nconst agentTableRows = agentRows.length\n  ? agentRows.map(row => `\n      <tr>\n        <td><strong>${esc(row.agent_name)}</strong><div class=\"muted\">${esc(row.model_name || \"-\")}</div></td>\n        <td>${esc(n(row.runs_30d))}</td>\n        <td>${esc(n(row.errors_30d))}</td>\n        <td>${esc(n(row.requires_human_runs))}</td>\n        <td>${esc(n(row.high_risk_runs))}</td>\n        <td>${esc(String(num(row.avg_confidence).toFixed(2)))}</td>\n        <td>${esc(fmtDate(row.last_run_at))}</td>\n      </tr>\n    `).join(\"\")\n  : `<tr><td colspan=\"7\" class=\"empty-cell\">Sin ejecuciones de agentes.</td></tr>`;\n\nconst riskTableRows = riskRows.length\n  ? riskRows.map(row => {\n      const url = caseUrl(row.case_view_token);\n      const link = row.case_view_token\n        ? `<a class=\"case-link\" href=\"${url}\">#${esc(row.conversation_case_id || row.id)}</a>`\n        : `<span class=\"muted\">#${esc(row.conversation_case_id || row.id || \"-\")}</span>`;\n      return `\n        <tr>\n          <td>${esc(fmtDate(row.created_at))}</td>\n          <td>${link}</td>\n          <td><strong>${esc(row.agent_name || \"-\")}</strong><div class=\"muted\">${esc(row.model_name || \"-\")}</div></td>\n          <td>${esc(row.risk_level || row.status || \"-\")}</td>\n          <td>${esc(String(num(row.confidence).toFixed(2)))}</td>\n          <td>${num(row.requires_human) === 1 ? \"Si\" : \"No\"}</td>\n          <td class=\"msg\">${esc(row.error || row.output_preview || \"-\")}</td>\n        </tr>\n      `;\n    }).join(\"\")\n  : `<tr><td colspan=\"7\" class=\"empty-cell\">Sin riesgos recientes.</td></tr>`;\n\nconst outboundTableRows = outboundRows.length\n  ? outboundRows.map(row => {\n      const url = caseUrl(row.case_view_token);\n      const link = row.case_view_token\n        ? `<a class=\"case-link\" href=\"${url}\">#${esc(row.conversation_case_id || row.id)}</a>`\n        : `<span class=\"muted\">#${esc(row.conversation_case_id || row.id || \"-\")}</span>`;\n      return `\n        <tr>\n          <td>${esc(fmtDate(row.sent_at))}</td>\n          <td>${link}</td>\n          <td><strong>${esc(row.contact_name || \"Cliente\")}</strong><div class=\"muted\">${esc(row.wa_id || \"-\")}</div></td>\n          <td>${esc(row.department || \"-\")}</td>\n          <td>${esc(row.final_action || row.intent || \"-\")}</td>\n          <td class=\"msg\">${esc(row.message_preview || \"-\")}</td>\n        </tr>\n      `;\n    }).join(\"\")\n  : `<tr><td colspan=\"6\" class=\"empty-cell\">Sin respuestas outbound recientes.</td></tr>`;\n\nconst caseCostRows = caseRows.length\n  ? caseRows.map(row => {\n      const url = caseUrl(row.case_view_token);\n      const link = row.case_view_token\n        ? `<a class=\"case-link\" href=\"${url}\">#${esc(row.conversation_case_id || \"-\")}</a>`\n        : `<span class=\"muted\">${esc(row.wa_id || \"sin caso\")}</span>`;\n      return `\n        <tr>\n          <td>${link}</td>\n          <td><strong>${esc(row.contact_name || \"Cliente\")}</strong><div class=\"muted\">${esc(row.wa_id || \"-\")}</div></td>\n          <td>${esc(n(row.ai_requests))}</td>\n          <td>${esc(n(row.total_tokens))}</td>\n          <td>${esc(fmtDate(row.last_ai_at))}</td>\n        </tr>\n      `;\n    }).join(\"\")\n  : `<tr><td colspan=\"5\" class=\"empty-cell\">Sin casos con actividad IA.</td></tr>`;\n\nconst html = `\n<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>PesasChile HUB - AI Ops Center</title>\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <style>\n    :root {\n      --bg: #ecf0f1;\n      --panel: #ffffff;\n      --text: #1d2b35;\n      --muted: #66737c;\n      --border: #d8dee1;\n      --primary: #e62158;\n      --primary-dark: #b91845;\n      --danger: #b42318;\n      --warning: #b54708;\n      --ok: #027a48;\n      --neutral-bg: #f2f4f7;\n      --sidebar: #1d2b35;\n      --shadow: 0 8px 24px rgba(29, 43, 53, 0.10);\n    }\n    * { box-sizing: border-box; }\n    body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: var(--bg); color: var(--text); }\n    .layout { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }\n    .sidebar { background: var(--sidebar); color: white; padding: 24px 18px; }\n    .brand { font-size: 20px; font-weight: 800; margin-bottom: 6px; }\n    .brand-sub { color: #cbd5e1; font-size: 13px; line-height: 1.35; margin-bottom: 28px; }\n    .nav a { display: block; color: #e5e7eb; text-decoration: none; padding: 12px 14px; border-radius: 10px; margin-bottom: 8px; font-size: 14px; font-weight: 700; }\n    .nav a:hover, .nav a.active { background: var(--primary); color: white; }\n    .main { padding: 28px; }\n    .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; }\n    h1 { margin: 0; font-size: 28px; letter-spacing: -0.03em; }\n    .subtitle { color: var(--muted); font-size: 14px; margin-top: 6px; }\n    .actions { display: flex; gap: 10px; flex-wrap: wrap; }\n    .btn { border: none; background: var(--primary); color: white; padding: 11px 14px; border-radius: 10px; text-decoration: none; font-weight: 800; font-size: 14px; display: inline-block; }\n    .btn:hover { background: var(--primary-dark); }\n    .btn.secondary { background: white; color: var(--primary); border: 1px solid var(--border); }\n    .notice { background: linear-gradient(135deg, #fff7ed, #ffffff); border: 1px solid #fed7aa; border-radius: 18px; padding: 18px; box-shadow: var(--shadow); margin-bottom: 22px; }\n    .notice strong { display: block; margin-bottom: 6px; }\n    .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; margin-bottom: 22px; }\n    .metric-card { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); }\n    .metric-card.primary { border-left: 5px solid var(--primary); }\n    .metric-card.danger { border-left: 5px solid var(--danger); }\n    .metric-card.warning { border-left: 5px solid var(--warning); }\n    .metric-card.ok { border-left: 5px solid var(--ok); }\n    .metric-label { font-size: 13px; color: var(--muted); margin-bottom: 8px; font-weight: 700; }\n    .metric-value { font-size: 26px; font-weight: 900; letter-spacing: -0.04em; }\n    .metric-hint { margin-top: 8px; font-size: 12px; color: var(--muted); line-height: 1.35; }\n    .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 22px; }\n    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; }\n    .panel-header { padding: 18px; border-bottom: 1px solid var(--border); }\n    .panel-title { font-size: 18px; font-weight: 900; }\n    .panel-hint { font-size: 13px; color: var(--muted); margin-top: 4px; }\n    .panel-body { padding: 18px; }\n    .bar-row { margin-bottom: 14px; }\n    .bar-head { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; margin-bottom: 6px; }\n    .bar-head span { color: var(--muted); font-weight: 800; }\n    .bar-track { width: 100%; height: 10px; background: var(--neutral-bg); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }\n    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--primary), var(--primary-dark)); border-radius: 999px; }\n    .bar-sub { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.35; }\n    .table-wrap { width: 100%; overflow-x: auto; }\n    table { width: 100%; border-collapse: collapse; min-width: 720px; }\n    th { text-align: left; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; background: #f9fafb; padding: 12px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }\n    td { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 14px; vertical-align: top; }\n    .case-link { color: var(--primary-dark); font-weight: 900; text-decoration: none; }\n    .case-link:hover { text-decoration: underline; }\n    .msg { max-width: 420px; line-height: 1.35; }\n    .muted { color: var(--muted); font-size: 12px; line-height: 1.35; }\n    .empty, .empty-cell { color: var(--muted); text-align: center; padding: 22px; font-size: 14px; }\n    @media (max-width: 1280px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }\n    @media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } .sidebar { display: none; } .two-col { grid-template-columns: 1fr; } .topbar { flex-direction: column; } }\n    @media (max-width: 640px) { .main { padding: 16px; } .grid { grid-template-columns: 1fr; } }\n  </style>\n</head>\n<body>\n  <div class=\"layout\">\n    <aside class=\"sidebar\">\n      <div class=\"brand\">PesasChile HUB</div>\n      <div class=\"brand-sub\">Observabilidad de modelos, agentes, tokens y riesgo operacional.</div>\n      <nav class=\"nav\">\n        <a href=\"${hubBaseUrl}\">Home</a>\n        <a href=\"${hubBaseUrl}/cases\">Casos</a>\n        <a href=\"${hubBaseUrl}/dashboard\">Dashboard</a>\n        <a class=\"active\" href=\"${aiOpsUrl}\">AI Ops</a>\n      </nav>\n    </aside>\n    <main class=\"main\">\n      <section class=\"topbar\">\n        <div>\n          <h1>AI Ops Center</h1>\n          <div class=\"subtitle\">Costo estimado, tokens, salud de agentes y trazabilidad de respuestas IA.</div>\n        </div>\n        <div class=\"actions\">\n          <a class=\"btn secondary\" href=\"${hubBaseUrl}\">Home</a>\n          <a class=\"btn secondary\" href=\"${hubBaseUrl}/dashboard\">Dashboard</a>\n          <a class=\"btn\" href=\"${aiOpsUrl}\">Actualizar</a>\n        </div>\n      </section>\n\n      <section class=\"notice\">\n        <strong>Pricing provisional</strong>\n        <div>El costo estimado usa un mapa local configurable en el nodo Code y toma pricing DeepSeek tipo cache miss como referencia conservadora. Cobertura actual del mapa: ${esc(Math.round(pricedCoverage * 100))}% de los modelos detectados.</div>\n      </section>\n\n      <section class=\"grid\">\n        ${metricCard(\"Costo estimado hoy\", fmtMoney(estimatedCostToday), \"Estimación basada en pricing local del workflow.\", \"primary\")}\n        ${metricCard(\"Requests hoy\", n(summary.ai_requests_today || 0), \"Llamadas IA vistas en router logs del día.\", \"ok\")}\n        ${metricCard(\"Tokens hoy\", n(summary.ai_total_tokens_today || 0), \"Suma input + output del día.\", \"primary\")}\n        ${metricCard(\"Input tokens hoy\", n(summary.ai_input_tokens_today || 0), \"Carga de contexto enviada a IA.\")}\n        ${metricCard(\"Output tokens hoy\", n(summary.ai_output_tokens_today || 0), \"Respuesta generada por IA.\")}\n        ${metricCard(\"Low confidence hoy\", n(summary.low_confidence_today || 0), \"Clasificaciones del router con confianza baja.\", \"warning\")}\n      </section>\n\n      <section class=\"grid\">\n        ${metricCard(\"Errores agentes hoy\", n(summary.agent_errors_today || 0), \"Runs con status no success o error no vacío.\", \"danger\")}\n        ${metricCard(\"Runs riesgosos hoy\", n(summary.risky_agent_runs_today || 0), \"Requiere humano o riesgo high/critical.\", \"danger\")}\n        ${metricCard(\"Outbound hoy\", n(summary.outbound_messages_today || 0), \"Mensajes outbound visibles en conversación.\", \"ok\")}\n        ${metricCard(\"Modelos hoy\", n(summary.models_used_today || 0), \"Modelos distintos detectados hoy.\")}\n        ${metricCard(\"Costo estimado 30d\", fmtMoney(estimatedCost30d), \"Baseline económico de los últimos 30 días.\", \"warning\")}\n        ${metricCard(\"Coverage pricing\", `${Math.round(pricedCoverage * 100)}%`, \"Porcentaje de modelos con regla de costo cargada.\")}\n      </section>\n\n      <section class=\"two-col\">\n        <div class=\"panel\">\n          <div class=\"panel-header\">\n            <div class=\"panel-title\">Tokens por día</div>\n            <div class=\"panel-hint\">Últimos 14 días vistos desde router logs.</div>\n          </div>\n          <div class=\"panel-body\">\n            ${barRows(dayRows, \"day\", \"total_tokens\", row => `Requests: ${n(row.requests)} · Input: ${n(row.input_tokens)} · Output: ${n(row.output_tokens)}`)}\n          </div>\n        </div>\n\n        <div class=\"panel\">\n          <div class=\"panel-header\">\n            <div class=\"panel-title\">Actividad IA por caso</div>\n            <div class=\"panel-hint\">Top conversaciones por tokens o requests IA en 30 días.</div>\n          </div>\n          <div class=\"table-wrap\">\n            <table>\n              <thead>\n                <tr>\n                  <th>Caso</th>\n                  <th>Cliente</th>\n                  <th>Requests IA</th>\n                  <th>Total tokens</th>\n                  <th>Última actividad</th>\n                </tr>\n              </thead>\n              <tbody>\n                ${caseCostRows}\n              </tbody>\n            </table>\n          </div>\n        </div>\n      </section>\n\n      <section class=\"two-col\">\n        <div class=\"panel\">\n          <div class=\"panel-header\">\n            <div class=\"panel-title\">Costo y uso por modelo</div>\n            <div class=\"panel-hint\">Costo estimado calculado desde tokens y PRICE_MAP local.</div>\n          </div>\n          <div class=\"table-wrap\">\n            <table>\n              <thead>\n                <tr>\n                  <th>Modelo</th>\n                  <th>Requests hoy</th>\n                  <th>Requests 30d</th>\n                  <th>Tokens hoy</th>\n                  <th>Tokens 30d</th>\n                  <th>Costo hoy</th>\n                  <th>Costo 30d</th>\n                </tr>\n              </thead>\n              <tbody>\n                ${modelTableRows}\n              </tbody>\n            </table>\n          </div>\n        </div>\n\n        <div class=\"panel\">\n          <div class=\"panel-header\">\n            <div class=\"panel-title\">Salud por agente</div>\n            <div class=\"panel-hint\">Runs, errores, handoff y riesgo observados en n8n_agent_runs.</div>\n          </div>\n          <div class=\"table-wrap\">\n            <table>\n              <thead>\n                <tr>\n                  <th>Agente</th>\n                  <th>Runs 30d</th>\n                  <th>Errores</th>\n                  <th>Requires human</th>\n                  <th>High risk</th>\n                  <th>Avg confidence</th>\n                  <th>Último run</th>\n                </tr>\n              </thead>\n              <tbody>\n                ${agentTableRows}\n              </tbody>\n            </table>\n          </div>\n        </div>\n      </section>\n\n      <section class=\"two-col\">\n        <div class=\"panel\">\n          <div class=\"panel-header\">\n            <div class=\"panel-title\">Runs recientes con riesgo o error</div>\n            <div class=\"panel-hint\">Vista operativa para revisar alucinación, error o falta de handoff.</div>\n          </div>\n          <div class=\"table-wrap\">\n            <table>\n              <thead>\n                <tr>\n                  <th>Fecha</th>\n                  <th>Caso</th>\n                  <th>Agente</th>\n                  <th>Riesgo</th>\n                  <th>Confidence</th>\n                  <th>Humano</th>\n                  <th>Detalle</th>\n                </tr>\n              </thead>\n              <tbody>\n                ${riskTableRows}\n              </tbody>\n            </table>\n          </div>\n        </div>\n\n        <div class=\"panel\">\n          <div class=\"panel-header\">\n            <div class=\"panel-title\">Últimas respuestas outbound</div>\n            <div class=\"panel-hint\">Respuestas recientes enviadas al cliente para trazabilidad rápida.</div>\n          </div>\n          <div class=\"table-wrap\">\n            <table>\n              <thead>\n                <tr>\n                  <th>Fecha</th>\n                  <th>Caso</th>\n                  <th>Cliente</th>\n                  <th>Área</th>\n                  <th>Acción</th>\n                  <th>Mensaje</th>\n                </tr>\n              </thead>\n              <tbody>\n                ${outboundTableRows}\n              </tbody>\n            </table>\n          </div>\n        </div>\n      </section>\n    </main>\n  </div>\n</body>\n</html>`;\n\nreturn [{ json: { html } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        0
+      ],
+      "id": "a3c46b16-4090-49f3-8094-cff210e18722",
+      "name": "Build AI Ops HTML"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1872,
+        0
+      ],
+      "id": "12f34784-ea3b-4505-b3df-2c6dbad8eae6",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "content": "## AI Ops Center\nImport candidate para nuevo dashboard HUB de observabilidad IA.\n",
+        "height": 420,
+        "width": 2140,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        -160
+      ],
+      "id": "afd88c80-9838-4e28-ae54-e4d4033943c8",
+      "name": "Sticky Note"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI KPI Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI KPI Summary": {
+      "main": [
+        [
+          {
+            "node": "AI Requests by Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Requests by Model": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Performance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Performance": {
+      "main": [
+        [
+          {
+            "node": "AI Tokens by Day",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Tokens by Day": {
+      "main": [
+        [
+          {
+            "node": "AI Cases by Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Cases by Activity": {
+      "main": [
+        [
+          {
+            "node": "AI Recent Risks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Recent Risks": {
+      "main": [
+        [
+          {
+            "node": "AI Recent Outbound",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Recent Outbound": {
+      "main": [
+        [
+          {
+            "node": "Build AI Ops HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build AI Ops HTML": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

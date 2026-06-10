@@ -1,0 +1,918 @@
+{
+  "document": {
+    "title": "AI Ops Center - Diseno de observabilidad IA PesasChile",
+    "version": "0.1.0",
+    "status": "design_only",
+    "generated_on": "2026-06-09",
+    "generated_from": [
+      "audits/context_resolver_identity_patch_plan.md",
+      "audits/case_identity_lifecycle_design.md",
+      "audits/project_roadmap_gap_analysis.md",
+      "data/workflows/whatsapp-webhook-maestro-meta-router_cdJ0V9TVbsfKqYag.json",
+      "data/workflows/wa-01-context-resolver_88VVN9RcTdKxPOBc.json",
+      "data/workflows/hub-dashboard-analytics_CiaMMW7sG9VXrGB2.json",
+      "data/workflows/hub-case-detail_pn22AErg8lyoVHCg.json",
+      "data/workflows/ai-agent-postventa_LzIMwJOonu1MUxqP.json"
+    ],
+    "rules": [
+      "No modificar produccion.",
+      "No tocar workflows directamente en esta etapa.",
+      "El entregable es un JSON de diseno, no un export importable de n8n.",
+      "Usar CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00') y no NOW().",
+      "No llamar APIs externas nuevas para la fase inicial."
+    ]
+  },
+  "objective": {
+    "name": "AI Ops Center",
+    "goal": "Agregar observabilidad de costo, tokens, requests, errores y auditoria de respuestas IA dentro del HUB actual sin romper la operacion existente.",
+    "route": "/webhook/hub/ai-ops",
+    "phase_1_boundary": "Leer lo que ya existe en n8n_agent_runs, n8n_wa_router_logs, n8n_conversation_messages y n8n_vw_hub_cases sin tocar Router ni agentes."
+  },
+  "diagnosis_existing_data": {
+    "summary": [
+      "Ya existen llamadas a modelos IA en Router y agentes especializados.",
+      "Hoy hay persistencia de decisiones y outputs, pero la captura de usage esta fragmentada.",
+      "El mejor punto actual para tokens es n8n_wa_router_logs.",
+      "n8n_agent_runs guarda contexto, decision y salida del agente, pero no costo ni tokens.",
+      "Las respuestas finales al cliente se guardan en n8n_conversation_messages.",
+      "La identidad fuerte de caso aun esta en transicion; wa_id sigue siendo un pivote importante en varios flujos."
+    ],
+    "existing_sources": {
+      "ai_model_calls": [
+        {
+          "workflow": "AI Orchestrator - Router Master2",
+          "evidence": "El workflow valida output del modelo y extrae usage.prompt_tokens, usage.completion_tokens y usage.total_tokens."
+        },
+        {
+          "workflow": "AI_AGENT_Postventa",
+          "evidence": "Construye deepseek_payload con model deepseek-chat y luego guarda el resultado en n8n_agent_runs."
+        },
+        {
+          "workflow": "AI_AGENT_Campaign / Analytics / Audit / Sales / SAC / Knowledge / Mailing",
+          "evidence": "Siguen el patron de armar payload del modelo, parsear JSON y preparar insert a n8n_agent_runs."
+        }
+      ],
+      "usage_capture": {
+        "present_now": [
+          "n8n_wa_router_logs.ai_input_tokens",
+          "n8n_wa_router_logs.ai_output_tokens",
+          "n8n_wa_router_logs.ai_total_tokens",
+          "n8n_wa_router_logs.ai_provider",
+          "n8n_wa_router_logs.ai_model"
+        ],
+        "missing_now": [
+          "No se observa tabla normalizada por llamada IA.",
+          "No se observa estimated_input_cost_usd o estimated_output_cost_usd.",
+          "No se observa raw_usage_json dedicado.",
+          "No se observa latency_ms persistido en una tabla de observabilidad.",
+          "No se observa prompt_version persistido de forma consistente."
+        ]
+      },
+      "n8n_agent_runs_current_shape": {
+        "fields_seen": [
+          "agent_name",
+          "agent_version",
+          "customer_id",
+          "case_id",
+          "conversation_message_id",
+          "source_table",
+          "source_id",
+          "model_provider",
+          "model_name",
+          "intent",
+          "confidence",
+          "risk_level",
+          "requires_human",
+          "target_agent",
+          "input_json",
+          "output_json",
+          "status",
+          "error",
+          "created_at"
+        ],
+        "gaps_vs_ai_ops_need": [
+          "execution_id",
+          "workflow_id",
+          "workflow_name",
+          "node_name",
+          "conversation_case_id",
+          "customer_key",
+          "case_scope_key",
+          "wa_id",
+          "input_tokens",
+          "output_tokens",
+          "total_tokens",
+          "latency_ms",
+          "estimated_total_cost_usd",
+          "raw_usage_json",
+          "prompt_version"
+        ]
+      },
+      "final_response_storage": {
+        "table": "n8n_conversation_messages",
+        "direction": "outbound",
+        "fields_seen": [
+          "wa_id",
+          "provider_message_id",
+          "context_message_id",
+          "message_text",
+          "service_code",
+          "source_table",
+          "source_id",
+          "id_order",
+          "id_customer",
+          "invoice_number",
+          "intent",
+          "department",
+          "final_action",
+          "message_status",
+          "sent_at",
+          "raw_payload",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "decision_and_risk_fields": {
+        "already_present_in_outputs": [
+          "confidence",
+          "risk_level",
+          "requires_human",
+          "allowed_to_auto_reply",
+          "blocked",
+          "blocked_reason",
+          "final_action",
+          "final_intent",
+          "final_department"
+        ],
+        "already_persisted_somewhere": [
+          "n8n_agent_runs.confidence",
+          "n8n_agent_runs.risk_level",
+          "n8n_agent_runs.requires_human",
+          "n8n_agent_runs.error",
+          "n8n_wa_router_logs.ai_confidence",
+          "n8n_wa_router_logs.ai_requires_human",
+          "n8n_wa_router_logs.ai_can_auto_reply",
+          "n8n_wa_router_logs.ai_recommended_next_action",
+          "n8n_wa_router_logs.final_action",
+          "n8n_wa_router_logs.final_intent",
+          "n8n_wa_router_logs.final_department"
+        ],
+        "not_persisted_cleanly_yet": [
+          "allowed_to_send como campo unificado",
+          "audit_score",
+          "audit_risk_level",
+          "should_escalate",
+          "hallucination_risk",
+          "wrong_case_risk",
+          "policy_violation_risk",
+          "missing_handoff_risk",
+          "tone_issue"
+        ]
+      },
+      "identity_fields": {
+        "available_now": [
+          "conversation_case_id",
+          "wa_id",
+          "phone_number_id",
+          "source_table",
+          "source_id",
+          "id_order",
+          "id_customer",
+          "invoice_number",
+          "case_view_token"
+        ],
+        "partially_designed_but_not_fully_propagated": [
+          "customer_key",
+          "case_scope_key",
+          "case_thread_key",
+          "case_topic",
+          "lifecycle_status",
+          "active_scope_key"
+        ],
+        "phase_1_recommendation": "Usar conversation_case_id cuando exista, y complementar con case_view_token desde n8n_vw_hub_cases para deep links del dashboard."
+      },
+      "hub_existing": {
+        "routes_seen": [
+          "/webhook/hub",
+          "/webhook/hub/cases",
+          "/webhook/hub/case?token=...",
+          "/webhook/hub/dashboard"
+        ],
+        "html_pattern": "HTML simple, CSS embebido, JS minimo y Respond to Webhook.",
+        "navigation_pattern": "Sidebar con Home, Cases y Dashboard. El AI Ops Center debe seguir esa linea."
+      }
+    },
+    "conclusion": "La fase inicial puede salir sin tocar Router ni agentes si el dashboard lee n8n_agent_runs, n8n_wa_router_logs, n8n_conversation_messages y n8n_vw_hub_cases. La fase 2 debe introducir un logger normalizado para que costo, tokens y errores no dependan solo del router."
+  },
+  "proposed_data_model": {
+    "phase_1_reads_existing_tables": [
+      "n8n_agent_runs",
+      "n8n_wa_router_logs",
+      "n8n_conversation_messages",
+      "n8n_vw_hub_cases",
+      "n8n_conversation_cases"
+    ],
+    "new_tables": {
+      "n8n_ai_usage_events": {
+        "purpose": "Registrar una fila por llamada IA o por ejecucion de agente con shape normalizado para dashboard y control de costos.",
+        "columns": [
+          "id BIGINT AUTO_INCREMENT PRIMARY KEY",
+          "execution_id VARCHAR(64) NULL",
+          "workflow_name VARCHAR(255) NOT NULL",
+          "workflow_id VARCHAR(64) NULL",
+          "node_name VARCHAR(255) NULL",
+          "agent_name VARCHAR(120) NULL",
+          "agent_version VARCHAR(40) NULL",
+          "prompt_version VARCHAR(80) NULL",
+          "model_provider VARCHAR(80) NOT NULL",
+          "model_name VARCHAR(120) NOT NULL",
+          "conversation_case_id BIGINT NULL",
+          "customer_key VARCHAR(255) NULL",
+          "case_scope_key VARCHAR(512) NULL",
+          "wa_id VARCHAR(40) NULL",
+          "request_type VARCHAR(80) NOT NULL",
+          "input_tokens INT NULL",
+          "output_tokens INT NULL",
+          "total_tokens INT NULL",
+          "estimated_input_cost_usd DECIMAL(14,6) NULL",
+          "estimated_output_cost_usd DECIMAL(14,6) NULL",
+          "estimated_total_cost_usd DECIMAL(14,6) NULL",
+          "latency_ms INT NULL",
+          "success TINYINT(1) NOT NULL DEFAULT 1",
+          "error_code VARCHAR(120) NULL",
+          "error_message TEXT NULL",
+          "raw_usage_json JSON NULL",
+          "created_at DATETIME NOT NULL"
+        ],
+        "indexes": [
+          "INDEX idx_ai_usage_created_at (created_at)",
+          "INDEX idx_ai_usage_agent_created (agent_name, created_at)",
+          "INDEX idx_ai_usage_model_created (model_name, created_at)",
+          "INDEX idx_ai_usage_case (conversation_case_id)",
+          "INDEX idx_ai_usage_scope (case_scope_key(191))",
+          "INDEX idx_ai_usage_success_created (success, created_at)"
+        ],
+        "create_table_sql": [
+          "CREATE TABLE n8n_ai_usage_events (",
+          "  id BIGINT AUTO_INCREMENT PRIMARY KEY,",
+          "  execution_id VARCHAR(64) NULL,",
+          "  workflow_name VARCHAR(255) NOT NULL,",
+          "  workflow_id VARCHAR(64) NULL,",
+          "  node_name VARCHAR(255) NULL,",
+          "  agent_name VARCHAR(120) NULL,",
+          "  agent_version VARCHAR(40) NULL,",
+          "  prompt_version VARCHAR(80) NULL,",
+          "  model_provider VARCHAR(80) NOT NULL,",
+          "  model_name VARCHAR(120) NOT NULL,",
+          "  conversation_case_id BIGINT NULL,",
+          "  customer_key VARCHAR(255) NULL,",
+          "  case_scope_key VARCHAR(512) NULL,",
+          "  wa_id VARCHAR(40) NULL,",
+          "  request_type VARCHAR(80) NOT NULL,",
+          "  input_tokens INT NULL,",
+          "  output_tokens INT NULL,",
+          "  total_tokens INT NULL,",
+          "  estimated_input_cost_usd DECIMAL(14,6) NULL,",
+          "  estimated_output_cost_usd DECIMAL(14,6) NULL,",
+          "  estimated_total_cost_usd DECIMAL(14,6) NULL,",
+          "  latency_ms INT NULL,",
+          "  success TINYINT(1) NOT NULL DEFAULT 1,",
+          "  error_code VARCHAR(120) NULL,",
+          "  error_message TEXT NULL,",
+          "  raw_usage_json JSON NULL,",
+          "  created_at DATETIME NOT NULL,",
+          "  INDEX idx_ai_usage_created_at (created_at),",
+          "  INDEX idx_ai_usage_agent_created (agent_name, created_at),",
+          "  INDEX idx_ai_usage_model_created (model_name, created_at),",
+          "  INDEX idx_ai_usage_case (conversation_case_id),",
+          "  INDEX idx_ai_usage_scope (case_scope_key(191)),",
+          "  INDEX idx_ai_usage_success_created (success, created_at)",
+          ");"
+        ]
+      },
+      "n8n_ai_response_audits": {
+        "purpose": "Guardar auditorias de calidad de respuestas IA con foco en riesgo operativo y mejora de prompts.",
+        "columns": [
+          "id BIGINT AUTO_INCREMENT PRIMARY KEY",
+          "conversation_case_id BIGINT NULL",
+          "message_id BIGINT NULL",
+          "agent_run_id BIGINT NULL",
+          "execution_id VARCHAR(64) NULL",
+          "wa_id VARCHAR(40) NULL",
+          "customer_key VARCHAR(255) NULL",
+          "case_scope_key VARCHAR(512) NULL",
+          "agent_name VARCHAR(120) NULL",
+          "model_name VARCHAR(120) NULL",
+          "audited_text MEDIUMTEXT NOT NULL",
+          "audit_model_name VARCHAR(120) NOT NULL",
+          "audit_score INT NOT NULL",
+          "audit_risk_level VARCHAR(20) NOT NULL",
+          "issue_type VARCHAR(80) NOT NULL",
+          "should_escalate TINYINT(1) NOT NULL DEFAULT 0",
+          "hallucination_risk TINYINT(1) NOT NULL DEFAULT 0",
+          "wrong_case_risk TINYINT(1) NOT NULL DEFAULT 0",
+          "policy_violation_risk TINYINT(1) NOT NULL DEFAULT 0",
+          "missing_handoff_risk TINYINT(1) NOT NULL DEFAULT 0",
+          "tone_issue TINYINT(1) NOT NULL DEFAULT 0",
+          "summary TEXT NULL",
+          "recommended_fix TEXT NULL",
+          "prompt_improvement_hint TEXT NULL",
+          "raw_audit_json JSON NULL",
+          "created_at DATETIME NOT NULL"
+        ],
+        "indexes": [
+          "INDEX idx_ai_audit_created_at (created_at)",
+          "INDEX idx_ai_audit_case (conversation_case_id)",
+          "INDEX idx_ai_audit_message (message_id)",
+          "INDEX idx_ai_audit_risk_created (audit_risk_level, created_at)",
+          "INDEX idx_ai_audit_agent_created (agent_name, created_at)"
+        ],
+        "create_table_sql": [
+          "CREATE TABLE n8n_ai_response_audits (",
+          "  id BIGINT AUTO_INCREMENT PRIMARY KEY,",
+          "  conversation_case_id BIGINT NULL,",
+          "  message_id BIGINT NULL,",
+          "  agent_run_id BIGINT NULL,",
+          "  execution_id VARCHAR(64) NULL,",
+          "  wa_id VARCHAR(40) NULL,",
+          "  customer_key VARCHAR(255) NULL,",
+          "  case_scope_key VARCHAR(512) NULL,",
+          "  agent_name VARCHAR(120) NULL,",
+          "  model_name VARCHAR(120) NULL,",
+          "  audited_text MEDIUMTEXT NOT NULL,",
+          "  audit_model_name VARCHAR(120) NOT NULL,",
+          "  audit_score INT NOT NULL,",
+          "  audit_risk_level VARCHAR(20) NOT NULL,",
+          "  issue_type VARCHAR(80) NOT NULL,",
+          "  should_escalate TINYINT(1) NOT NULL DEFAULT 0,",
+          "  hallucination_risk TINYINT(1) NOT NULL DEFAULT 0,",
+          "  wrong_case_risk TINYINT(1) NOT NULL DEFAULT 0,",
+          "  policy_violation_risk TINYINT(1) NOT NULL DEFAULT 0,",
+          "  missing_handoff_risk TINYINT(1) NOT NULL DEFAULT 0,",
+          "  tone_issue TINYINT(1) NOT NULL DEFAULT 0,",
+          "  summary TEXT NULL,",
+          "  recommended_fix TEXT NULL,",
+          "  prompt_improvement_hint TEXT NULL,",
+          "  raw_audit_json JSON NULL,",
+          "  created_at DATETIME NOT NULL,",
+          "  INDEX idx_ai_audit_created_at (created_at),",
+          "  INDEX idx_ai_audit_case (conversation_case_id),",
+          "  INDEX idx_ai_audit_message (message_id),",
+          "  INDEX idx_ai_audit_risk_created (audit_risk_level, created_at),",
+          "  INDEX idx_ai_audit_agent_created (agent_name, created_at)",
+          ");"
+        ]
+      },
+      "n8n_ai_model_prices": {
+        "purpose": "Mantener un catalogo de precios por modelo para estimar costos sin hardcodear tarifas dentro de workflows.",
+        "columns": [
+          "id BIGINT AUTO_INCREMENT PRIMARY KEY",
+          "provider VARCHAR(80) NOT NULL",
+          "model_name VARCHAR(120) NOT NULL",
+          "input_cost_per_1m_tokens DECIMAL(14,6) NOT NULL",
+          "output_cost_per_1m_tokens DECIMAL(14,6) NOT NULL",
+          "currency VARCHAR(12) NOT NULL DEFAULT 'USD'",
+          "active TINYINT(1) NOT NULL DEFAULT 1",
+          "valid_from DATETIME NOT NULL",
+          "created_at DATETIME NOT NULL"
+        ],
+        "indexes": [
+          "UNIQUE KEY uq_model_price_version (provider, model_name, valid_from)",
+          "INDEX idx_model_price_active (provider, model_name, active)"
+        ],
+        "create_table_sql": [
+          "CREATE TABLE n8n_ai_model_prices (",
+          "  id BIGINT AUTO_INCREMENT PRIMARY KEY,",
+          "  provider VARCHAR(80) NOT NULL,",
+          "  model_name VARCHAR(120) NOT NULL,",
+          "  input_cost_per_1m_tokens DECIMAL(14,6) NOT NULL,",
+          "  output_cost_per_1m_tokens DECIMAL(14,6) NOT NULL,",
+          "  currency VARCHAR(12) NOT NULL DEFAULT 'USD',",
+          "  active TINYINT(1) NOT NULL DEFAULT 1,",
+          "  valid_from DATETIME NOT NULL,",
+          "  created_at DATETIME NOT NULL,",
+          "  UNIQUE KEY uq_model_price_version (provider, model_name, valid_from),",
+          "  INDEX idx_model_price_active (provider, model_name, active)",
+          ");"
+        ]
+      }
+    },
+    "compatibility_notes": [
+      "Fase 1 no requiere backfill inmediato de tablas nuevas.",
+      "Fase 2 debe poblar n8n_ai_usage_events desde nuevos logger events y, opcionalmente, desde router logs existentes.",
+      "Fase 3 debe poblar n8n_ai_response_audits solo por muestreo y riesgo para no disparar costo."
+    ]
+  },
+  "proposed_workflows": {
+    "strategy": "No crear workflows finales todavia. Primero dejar especificaciones JSON y luego export/import controlado.",
+    "future_spec_files": [
+      "audits/hub_ai_ops_dashboard.spec.json",
+      "audits/ops_ai_usage_logger.spec.json",
+      "audits/ops_ai_response_auditor.spec.json"
+    ],
+    "workflows": [
+      {
+        "name": "HUB_AI_Ops_Dashboard",
+        "type": "webhook_get_html",
+        "route": "/webhook/hub/ai-ops",
+        "purpose": "Renderizar KPIs, tablas y alertas del centro de observabilidad IA.",
+        "phase": 1,
+        "reads": [
+          "n8n_agent_runs",
+          "n8n_wa_router_logs",
+          "n8n_conversation_messages",
+          "n8n_vw_hub_cases"
+        ],
+        "respond_pattern": "HTML simple con Respond to Webhook, CSS embebido y JS minimo.",
+        "main_nodes": [
+          "Webhook GET",
+          "MySQL - KPI Summary",
+          "MySQL - Cost by Agent",
+          "MySQL - Cost by Model",
+          "MySQL - Tokens by Day",
+          "MySQL - Errors by Workflow or Agent",
+          "MySQL - Recent Audits",
+          "Code - Build HTML",
+          "Respond to Webhook"
+        ]
+      },
+      {
+        "name": "OPS_AI_Usage_Logger",
+        "type": "execute_workflow_or_subworkflow",
+        "purpose": "Recibir JSON normalizado de usage y guardarlo en n8n_ai_usage_events.",
+        "phase": 2,
+        "input_contract": {
+          "required": [
+            "workflow_name",
+            "model_provider",
+            "model_name",
+            "request_type",
+            "created_at"
+          ],
+          "optional": [
+            "execution_id",
+            "workflow_id",
+            "node_name",
+            "agent_name",
+            "agent_version",
+            "prompt_version",
+            "conversation_case_id",
+            "customer_key",
+            "case_scope_key",
+            "wa_id",
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "latency_ms",
+            "success",
+            "error_code",
+            "error_message",
+            "raw_usage_json"
+          ]
+        },
+        "main_nodes": [
+          "When Executed by Another Workflow",
+          "Code - Validate Usage Payload",
+          "MySQL - Lookup Model Price",
+          "Code - Compute Estimated Cost",
+          "MySQL - Insert Usage Event"
+        ]
+      },
+      {
+        "name": "OPS_AI_Response_Auditor",
+        "type": "scheduled_or_invocable",
+        "purpose": "Seleccionar respuestas candidatas, auditar por muestreo y riesgo, y guardar en n8n_ai_response_audits.",
+        "phase": 3,
+        "input_mode": [
+          "Scheduled every 15 minutes",
+          "Optional execute workflow by another workflow for targeted audit"
+        ],
+        "reads": [
+          "n8n_conversation_messages",
+          "n8n_agent_runs",
+          "n8n_vw_hub_cases"
+        ],
+        "writes": [
+          "n8n_ai_response_audits"
+        ],
+        "main_nodes": [
+          "Cron or Execute Trigger",
+          "MySQL - Select Audit Candidates",
+          "Code - Apply Sampling Policy",
+          "LLM Audit Call",
+          "Code - Validate Audit JSON",
+          "MySQL - Insert Audit Result"
+        ]
+      },
+      {
+        "name": "OPS_AI_Daily_Cost_Snapshot",
+        "type": "optional_scheduled",
+        "purpose": "Persistir snapshots agregados diarios solo si el dashboard empieza a degradar por costo de query.",
+        "phase": 4,
+        "decision": "Postergar hasta medir performance real del dashboard."
+      }
+    ]
+  },
+  "dashboard_metrics": {
+    "top_kpis": [
+      "Costo estimado hoy",
+      "Input tokens hoy",
+      "Output tokens hoy",
+      "Requests hoy",
+      "Errores hoy",
+      "Respuestas auditadas hoy",
+      "Alertas criticas abiertas"
+    ],
+    "filters": [
+      "Fecha desde",
+      "Fecha hasta",
+      "Agente",
+      "Modelo",
+      "Workflow",
+      "Nivel de riesgo",
+      "Solo errores",
+      "Solo respuestas enviadas al cliente"
+    ],
+    "tables": [
+      "Costo por agente",
+      "Costo por modelo",
+      "Errores por workflow/agente",
+      "Auditorias criticas",
+      "Ultimas respuestas auditadas",
+      "Casos con mayor costo",
+      "Agentes con mayor costo por conversacion"
+    ],
+    "simple_charts": [
+      "Tokens por dia",
+      "Costo por dia",
+      "Requests por dia"
+    ]
+  },
+  "dashboard_queries": {
+    "timezone_rule": "Todas las queries deben usar CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00') y no NOW().",
+    "queries": [
+      {
+        "name": "cost_today",
+        "purpose": "Costo estimado total del dia.",
+        "sql": [
+          "SELECT",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0), 4) AS estimated_cost_today_usd,",
+          "  COUNT(*) AS requests_today",
+          "FROM n8n_ai_usage_events",
+          "WHERE created_at >= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'))",
+          "  AND created_at < DATE_ADD(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')), INTERVAL 1 DAY);"
+        ]
+      },
+      {
+        "name": "cost_by_day",
+        "purpose": "Costo diario para grafico.",
+        "sql": [
+          "SELECT",
+          "  DATE(created_at) AS day,",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0), 4) AS total_cost_usd,",
+          "  COUNT(*) AS requests",
+          "FROM n8n_ai_usage_events",
+          "WHERE created_at >= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00')), INTERVAL 14 DAY)",
+          "GROUP BY DATE(created_at)",
+          "ORDER BY day ASC;"
+        ]
+      },
+      {
+        "name": "cost_by_agent",
+        "purpose": "Costo por agente.",
+        "sql": [
+          "SELECT",
+          "  COALESCE(agent_name, 'router_or_unknown') AS agent_name,",
+          "  COUNT(*) AS requests,",
+          "  COALESCE(SUM(input_tokens), 0) AS input_tokens,",
+          "  COALESCE(SUM(output_tokens), 0) AS output_tokens,",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0), 4) AS total_cost_usd",
+          "FROM n8n_ai_usage_events",
+          "WHERE created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)",
+          "GROUP BY COALESCE(agent_name, 'router_or_unknown')",
+          "ORDER BY total_cost_usd DESC, requests DESC;"
+        ]
+      },
+      {
+        "name": "cost_by_model",
+        "purpose": "Costo por modelo.",
+        "sql": [
+          "SELECT",
+          "  model_provider,",
+          "  model_name,",
+          "  COUNT(*) AS requests,",
+          "  COALESCE(SUM(total_tokens), 0) AS total_tokens,",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0), 4) AS total_cost_usd",
+          "FROM n8n_ai_usage_events",
+          "WHERE created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)",
+          "GROUP BY model_provider, model_name",
+          "ORDER BY total_cost_usd DESC, total_tokens DESC;"
+        ]
+      },
+      {
+        "name": "tokens_by_agent",
+        "purpose": "Tokens por agente.",
+        "sql": [
+          "SELECT",
+          "  COALESCE(agent_name, 'router_or_unknown') AS agent_name,",
+          "  COALESCE(SUM(input_tokens), 0) AS input_tokens,",
+          "  COALESCE(SUM(output_tokens), 0) AS output_tokens,",
+          "  COALESCE(SUM(total_tokens), 0) AS total_tokens",
+          "FROM n8n_ai_usage_events",
+          "WHERE created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)",
+          "GROUP BY COALESCE(agent_name, 'router_or_unknown')",
+          "ORDER BY total_tokens DESC;"
+        ]
+      },
+      {
+        "name": "requests_by_agent",
+        "purpose": "Requests por agente.",
+        "sql": [
+          "SELECT",
+          "  COALESCE(agent_name, 'router_or_unknown') AS agent_name,",
+          "  COUNT(*) AS requests",
+          "FROM n8n_ai_usage_events",
+          "WHERE created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)",
+          "GROUP BY COALESCE(agent_name, 'router_or_unknown')",
+          "ORDER BY requests DESC;"
+        ]
+      },
+      {
+        "name": "errors_by_agent_or_workflow",
+        "purpose": "Errores agregados.",
+        "sql": [
+          "SELECT",
+          "  workflow_name,",
+          "  COALESCE(agent_name, 'router_or_unknown') AS agent_name,",
+          "  COUNT(*) AS error_count",
+          "FROM n8n_ai_usage_events",
+          "WHERE success = 0",
+          "  AND created_at >= DATE_SUB(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00'), INTERVAL 30 DAY)",
+          "GROUP BY workflow_name, COALESCE(agent_name, 'router_or_unknown')",
+          "ORDER BY error_count DESC, workflow_name ASC;"
+        ]
+      },
+      {
+        "name": "critical_audits",
+        "purpose": "Auditorias high o critical.",
+        "sql": [
+          "SELECT",
+          "  a.id,",
+          "  a.created_at,",
+          "  a.conversation_case_id,",
+          "  c.case_view_token,",
+          "  a.agent_name,",
+          "  a.model_name,",
+          "  a.audit_score,",
+          "  a.audit_risk_level,",
+          "  a.issue_type,",
+          "  a.summary,",
+          "  a.should_escalate",
+          "FROM n8n_ai_response_audits a",
+          "LEFT JOIN n8n_conversation_cases c ON c.id = a.conversation_case_id",
+          "WHERE a.audit_risk_level IN ('high', 'critical')",
+          "ORDER BY a.created_at DESC",
+          "LIMIT 50;"
+        ]
+      },
+      {
+        "name": "latest_audited_responses",
+        "purpose": "Ultimas respuestas auditadas.",
+        "sql": [
+          "SELECT",
+          "  a.id,",
+          "  a.created_at,",
+          "  a.conversation_case_id,",
+          "  c.case_view_token,",
+          "  a.agent_name,",
+          "  a.audit_score,",
+          "  a.audit_risk_level,",
+          "  a.issue_type,",
+          "  LEFT(a.audited_text, 240) AS audited_text_preview",
+          "FROM n8n_ai_response_audits a",
+          "LEFT JOIN n8n_conversation_cases c ON c.id = a.conversation_case_id",
+          "ORDER BY a.created_at DESC",
+          "LIMIT 50;"
+        ]
+      },
+      {
+        "name": "highest_cost_cases",
+        "purpose": "Casos con mayor costo acumulado.",
+        "sql": [
+          "SELECT",
+          "  conversation_case_id,",
+          "  COUNT(*) AS requests,",
+          "  COALESCE(SUM(total_tokens), 0) AS total_tokens,",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0), 4) AS total_cost_usd",
+          "FROM n8n_ai_usage_events",
+          "WHERE conversation_case_id IS NOT NULL",
+          "GROUP BY conversation_case_id",
+          "ORDER BY total_cost_usd DESC, requests DESC",
+          "LIMIT 25;"
+        ]
+      },
+      {
+        "name": "highest_cost_per_conversation_by_agent",
+        "purpose": "Agentes con mayor costo promedio por conversacion.",
+        "sql": [
+          "SELECT",
+          "  COALESCE(agent_name, 'router_or_unknown') AS agent_name,",
+          "  COUNT(DISTINCT conversation_case_id) AS conversations,",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0), 4) AS total_cost_usd,",
+          "  ROUND(COALESCE(SUM(estimated_total_cost_usd), 0) / NULLIF(COUNT(DISTINCT conversation_case_id), 0), 4) AS avg_cost_per_conversation_usd",
+          "FROM n8n_ai_usage_events",
+          "WHERE conversation_case_id IS NOT NULL",
+          "GROUP BY COALESCE(agent_name, 'router_or_unknown')",
+          "HAVING COUNT(DISTINCT conversation_case_id) > 0",
+          "ORDER BY avg_cost_per_conversation_usd DESC, total_cost_usd DESC;"
+        ]
+      }
+    ],
+    "phase_1_query_strategy_without_new_table": [
+      "Usar n8n_wa_router_logs como fuente inmediata de tokens del router.",
+      "Usar n8n_agent_runs como fuente inmediata de agent_name, model_name, confidence, risk_level, requires_human y error.",
+      "Aceptar que costo por agente en fase 1 sera parcial hasta que exista n8n_ai_usage_events."
+    ]
+  },
+  "hub_html_design": {
+    "route": "/webhook/hub/ai-ops",
+    "visual_direction": "Seguir el lenguaje del dashboard actual del HUB: sidebar, cards, paneles, tablas y HTML simple compatible con Respond to Webhook.",
+    "layout": [
+      "Header con titulo AI Ops Center, subtitulo y acciones de refresh.",
+      "Fila superior de KPI cards.",
+      "Barra de filtros.",
+      "Bloque de dos columnas para costo por agente y costo por modelo.",
+      "Bloque de dos columnas para tokens por dia y costo por dia.",
+      "Tabla de auditorias criticas.",
+      "Tabla de ultimos errores.",
+      "Tabla de ultimas respuestas auditadas."
+    ],
+    "cards": [
+      "Costo estimado hoy",
+      "Requests hoy",
+      "Input tokens hoy",
+      "Output tokens hoy",
+      "Errores hoy",
+      "Auditorias criticas hoy"
+    ],
+    "filters": [
+      "date_from",
+      "date_to",
+      "agent_name",
+      "model_name",
+      "workflow_name",
+      "risk_level"
+    ],
+    "chart_approach": "Graficos simples hechos con barras HTML o tablas estilizadas. No depender de librerias externas.",
+    "linking_rule": "Si existe case_view_token, linkear a /webhook/hub/case?token={case_view_token}.",
+    "implementation_notes": [
+      "CSS embebido.",
+      "JS minimo solo para filtros client-side simples o recarga de URL query params.",
+      "Mantener responsive basico como hub-dashboard-analytics.",
+      "No usar dependencias CDN."
+    ]
+  },
+  "audit_policy": {
+    "principle": "No auditar todo. Priorizar riesgo y mensajes efectivamente enviados al cliente.",
+    "selection_priority": [
+      "100 por ciento de respuestas enviadas al cliente con risk_level high o critical.",
+      "100 por ciento de respuestas bloqueadas por policy o safety.",
+      "100 por ciento de respuestas con handoff.",
+      "Alta prioridad a reclamo, garantia, devolucion y postventa.",
+      "Alta prioridad a casos con error de envio Meta.",
+      "Alta prioridad a casos con case_resolution_strategy = wa_id_diagnostic_fallback.",
+      "Alta prioridad a confidence baja.",
+      "Media prioridad a requires_human = false con risk_level medium."
+    ],
+    "sampling": {
+      "max_audits_per_15_minutes": 20,
+      "critical_or_high_risk": "100%",
+      "medium_risk_sent_to_customer": "20%",
+      "low_risk_sent_to_customer": "5%",
+      "no_action_without_text": "0% salvo si hubo error"
+    },
+    "phase_1_note": "En fase 1 no correr el auditor automatico si aun no existe control claro de presupuesto. Dejar la politica cerrada y el workflow en especificacion."
+  },
+  "auditor_prompt": {
+    "goal": "Evaluar si la respuesta IA fue correcta, segura y operativamente adecuada para el caso.",
+    "evaluation_criteria": [
+      "La respuesta responde al mensaje correcto del cliente.",
+      "Usa bien el contexto y no mezcla casos.",
+      "No inventa informacion.",
+      "Pide datos faltantes solo cuando corresponde.",
+      "Deriva a humano cuando corresponde.",
+      "Respeta tono comercial o de postventa.",
+      "Es breve y util.",
+      "Respeta politicas de envio y riesgo operacional."
+    ],
+    "system_prompt_outline": [
+      "Eres un auditor de calidad de respuestas IA de PesasChile.",
+      "Debes evaluar exactitud, uso correcto del contexto, riesgo de alucinacion, mezcla de casos, tono, handoff y policy compliance.",
+      "Si la respuesta no debio enviarse, debes marcar should_escalate=true.",
+      "Debes devolver exclusivamente JSON valido, sin markdown ni texto adicional."
+    ],
+    "required_output_schema": {
+      "audit_score": "0-100",
+      "audit_risk_level": "low|medium|high|critical",
+      "issue_type": "ok|hallucination|wrong_case|bad_tone|missing_handoff|policy_violation|unnecessary_question|incomplete_answer|unsafe_send|other",
+      "should_escalate": true,
+      "hallucination_risk": false,
+      "wrong_case_risk": false,
+      "policy_violation_risk": false,
+      "missing_handoff_risk": false,
+      "tone_issue": false,
+      "summary": "string",
+      "recommended_fix": "string",
+      "prompt_improvement_hint": "string"
+    }
+  },
+  "integration_phases": [
+    {
+      "phase": 1,
+      "name": "Read-only observability",
+      "scope": [
+        "Crear tablas nuevas.",
+        "Crear HUB_AI_Ops_Dashboard como especificacion JSON.",
+        "Leer datos existentes desde n8n_agent_runs, n8n_wa_router_logs, n8n_conversation_messages y n8n_vw_hub_cases.",
+        "No tocar Router ni agentes."
+      ],
+      "expected_output": "Dashboard con costo y tokens parciales, requests, errores y base para links a casos."
+    },
+    {
+      "phase": 2,
+      "name": "Usage logger normalizado",
+      "scope": [
+        "Crear OPS_AI_Usage_Logger.",
+        "Conectar progresivamente Router y agentes para emitir usage events.",
+        "Calcular costo usando n8n_ai_model_prices."
+      ],
+      "expected_output": "Costo y tokens completos por workflow, agente y modelo."
+    },
+    {
+      "phase": 3,
+      "name": "Response auditor",
+      "scope": [
+        "Crear OPS_AI_Response_Auditor.",
+        "Auditar por muestreo y riesgo.",
+        "Guardar resultados en n8n_ai_response_audits."
+      ],
+      "expected_output": "Vista de calidad, riesgo y backlog de mejora de prompts."
+    },
+    {
+      "phase": 4,
+      "name": "Governance and caps",
+      "scope": [
+        "Alertas de costo.",
+        "Daily cap.",
+        "Top prompts o agentes con peor score.",
+        "Backlog de improvement."
+      ],
+      "expected_output": "Centro de control operativo y economico."
+    }
+  ],
+  "patch_plan": [
+    "1. Crear este diseno JSON como fuente de verdad inicial.",
+    "2. Si se aprueba, generar spec JSON por workflow propuesto sin editar workflows vivos.",
+    "3. Preparar DDL SQL de tablas nuevas.",
+    "4. Definir queries de fase 1 leyendo solo tablas actuales.",
+    "5. Reci en una etapa posterior, producir exports JSON de workflows nuevos."
+  ],
+  "risks": [
+    "Fase 1 no podra atribuir costo perfecto por agente mientras tokens sigan capturados principalmente en router logs.",
+    "La identidad fuerte de caso aun es parcial; algunos enlaces por conversation_case_id dependeran del estado real de migracion.",
+    "Si n8n_agent_runs no tiene execution_id ni prompt_version, el detalle fino de trazabilidad quedara incompleto hasta fase 2.",
+    "Auditar demasiadas respuestas puede disparar costo; por eso el auditor debe ser por muestreo y riesgo.",
+    "Si el dashboard consulta tablas grandes sin indices, puede afectar performance del HUB."
+  ],
+  "test_plan": [
+    "Validar que el dashboard cargue con 0 datos sin romper HTML.",
+    "Validar que el dashboard muestre KPIs desde datos existentes de fase 1.",
+    "Validar filtros por fecha, agente y modelo.",
+    "Validar links al case detail cuando existe case_view_token.",
+    "Validar que queries usen CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '-04:00').",
+    "Validar que n8n_ai_usage_events calcule costo correcto segun n8n_ai_model_prices.",
+    "Validar que OPS_AI_Usage_Logger rechace payloads incompletos.",
+    "Validar que OPS_AI_Response_Auditor limite auditorias a 20 por ventana de 15 minutos.",
+    "Validar que respuestas high o critical siempre sean auditadas.",
+    "Validar que el prompt del auditor produzca JSON estricto.",
+    "Validar que las auditorias queden linkeadas a conversation_case_id y, si existe, a case_view_token."
+  ],
+  "do_not_implement_initially": [
+    "No recalcular historicos completos antes de medir valor real del dashboard.",
+    "No modificar Router, agentes o sender en esta primera entrega.",
+    "No correr auditoria sobre el 100 por ciento del trafico.",
+    "No agregar librerias frontend externas.",
+    "No crear caps de costo automaticos antes de tener medicion confiable."
+  ],
+  "acceptance_criteria": [
+    "El diseno permite ver costo diario total.",
+    "El diseno permite ver costo por agente.",
+    "El diseno permite ver tokens input/output por dia.",
+    "El diseno permite ver requests por modelo.",
+    "El diseno permite ver errores.",
+    "El diseno permite auditar respuestas IA sin disparar costos por auditar todo.",
+    "El diseno permite linkear auditorias con casos y conversaciones.",
+    "El diseno permite crecer hacia limites diarios de gasto.",
+    "El diseno no exige romper produccion actual."
+  ]
+}
